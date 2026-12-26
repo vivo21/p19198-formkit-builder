@@ -4,11 +4,12 @@
  * 全部显式 version=1，避免受其它文件发布新版本的影响。
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { api, def, startServer, type ServerHandle } from "./harness.mts";
+import { api, def, resetDb, startServer, type ServerHandle } from "./harness.mts";
 import { validate } from "../shared/validate";
 
 let srv: ServerHandle;
 beforeAll(async () => {
+  resetDb();
   srv = await startServer();
 });
 afterAll(async () => {

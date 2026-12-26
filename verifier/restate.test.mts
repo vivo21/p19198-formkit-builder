@@ -2,10 +2,11 @@
  * r 组：提交回显按版本快照 4 例（契约 §3.5：GET /api/submissions/:id 返回该版本冻结的 schema）。
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { api, cloneSchema, startServer, type ServerHandle } from "./harness.mts";
+import { api, cloneSchema, resetDb, startServer, type ServerHandle } from "./harness.mts";
 
 let srv: ServerHandle;
 beforeAll(async () => {
+  resetDb();
   srv = await startServer();
 });
 afterAll(async () => {

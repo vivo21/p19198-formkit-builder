@@ -3,10 +3,11 @@
  * 未知版本 404、未发布表单 409）。
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { api, startServer, type ServerHandle } from "./harness.mts";
+import { api, resetDb, startServer, type ServerHandle } from "./harness.mts";
 
 let srv: ServerHandle;
 beforeAll(async () => {
+  resetDb();
   srv = await startServer();
 });
 afterAll(async () => {
