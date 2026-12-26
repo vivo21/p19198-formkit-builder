@@ -1,0 +1,24 @@
+$ git apply solution/fix.patch
+$ npm run build
+$ npx vitest run --config verifier/vitest.config.ts
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+[1m[7m[36m RUN [39m[27m[22m [36mv2.1.8 [39m[90mC:/Users/Hzj/AppData/Local/Temp/fc19198[39m
+
+[global-setup] database formkit recreated
+applied 001_formkit.sql
+applied 002_formkit_versions.sql
+seeded 5 forms / 5 versions / 600 submissions (SEED=20261225)
+ [32m✓[39m verifier/validation.test.mts [2m([22m[2m5 tests[22m[2m)[22m[33m 2451[2mms[22m[39m
+ [32m✓[39m verifier/versions.test.mts [2m([22m[2m5 tests[22m[2m)[22m[33m 967[2mms[22m[39m
+ [32m✓[39m verifier/visibility.test.mts [2m([22m[2m5 tests[22m[2m)[22m[33m 1011[2mms[22m[39m
+ [32m✓[39m verifier/export.test.mts [2m([22m[2m3 tests[22m[2m)[22m[33m 958[2mms[22m[39m
+ [32m✓[39m verifier/restate.test.mts [2m([22m[2m4 tests[22m[2m)[22m[33m 957[2mms[22m[39m
+ [32m✓[39m verifier/submissions.test.mts [2m([22m[2m5 tests[22m[2m)[22m[33m 979[2mms[22m[39m
+ [32m✓[39m verifier/frontend.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[90m 230[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m7 passed[39m[22m[90m (7)[39m
+[2m      Tests [22m [1m[32m30 passed[39m[22m[90m (30)[39m
+[2m   Start at [22m 02:22:55
+[2m   Duration [22m 13.12s[2m (transform 146ms, setup 0ms, collect 457ms, tests 7.55s, environment 727ms, prepare 581ms)[22m
+
