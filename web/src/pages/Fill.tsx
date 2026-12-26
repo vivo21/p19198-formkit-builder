@@ -1,0 +1,48 @@
+import { useState } from "react";
+import { validate, type FormSchema, type Values } from "../../../shared/validate";
+import { FieldControl } from "./FieldControl";
+
+export interface FillApi {
+  submit(values: Values): Promise<{ status: number; body: { id?: number; errors?: Record<string, string> } }>;
+}
+
+/** 填写页：前端先用共用校验，再调后端。 */
+export function Fill({ schema, api }: { schema: FormSchema; api: FillApi }) {
+  const [values, setValues] = useState<Values>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [okId, setOkId] = useState<number | null>(null);
+  const onChange = (code: string, value: unknown) => setValues((prev) => ({ ...prev, [code]: value }));
+
+  async function onSubmit() {
+    const local = validate(schema, values);
+    if (!local.ok) {
+      setErrors(local.errors);
+      return;
+    }
+    const res = await api.submit(values);
+    if (res.status === 201 && res.body.id != null) {
+      setErrors({});
+      setOkId(res.body.id);
+    } else {
+      setErrors(res.body.errors ?? {});
+    }
+  }
+
+  return (
+    <form
+      data-testid="fill"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void onSubmit();
+      }}
+    >
+      {schema.fields.map((f) => (
+        <FieldControl key={f.code} field={f} values={values} onChange={onChange} error={errors[f.code]} />
+      ))}
+      <button type="submit" data-testid="fill-submit">
+        提交
+      </button>
+      {okId != null && <div data-testid="submit-ok">提交成功 #{okId}</div>}
+    </form>
+  );
+}

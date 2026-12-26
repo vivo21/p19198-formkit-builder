@@ -1,0 +1,7 @@
+node_modules/
+dist/
+web/dist/
+*.log
+evidence/runtime/
+.DS_Store
+!evidence/ledgers/*.log
