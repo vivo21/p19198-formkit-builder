@@ -1,6 +1,6 @@
 /**
- * CSV 规范（TASK §3.6）：列=版本快照字段顺序；格式=数组以 | 连接、数字按 JS 字面量、
- * 空值空串；引号=仅当含双引号/逗号/换行时整体加引号并翻倍内部引号；LF 换行、表头一行、末尾一个 LF。
+ * CSV 导出：按 RFC4180「标准」全量引号 + CRLF（Excel 友好）。
+ * 列=版本快照字段顺序；数组以 | 连接；空值空串。
  */
 export function csvCell(v: unknown): string {
   if (v === undefined || v === null) return "";
@@ -9,11 +9,11 @@ export function csvCell(v: unknown): string {
 }
 
 export function csvQuote(s: string): string {
-  return /["\n\r,]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return `"${s.replace(/"/g, '""')}"`;
 }
 
 export function buildCsv(codes: string[], rows: Record<string, unknown>[]): string {
-  const lines = [codes.join(",")];
+  const lines = [codes.map(csvQuote).join(",")];
   for (const r of rows) lines.push(codes.map((c) => csvQuote(csvCell(r[c]))).join(","));
-  return lines.join("\n") + "\n";
+  return lines.join("\r\n") + "\r\n";
 }
