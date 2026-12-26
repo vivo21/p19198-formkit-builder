@@ -35,6 +35,10 @@ CSV 期望值不是由被测实现生成的：oracle 在 `verifier/harness.mts c
 
 ## 2. 六分支账本（原始输出在 evidence/ledgers/）
 
+HEAD 为记账当时的分支头；main 后续只追加文档与 MANIFEST（冻结点 `03462af` 与
+`232dfd7` 的代码树逐字节一致，`git diff --name-only` 只列 md/evidence/MANIFEST）。
+六个分支的 verifier/** 拼接聚合 sha256 实测同为 `964a3e987a1e4d7e…`。
+
 | 分支 | HEAD | 结果 | 红例 |
 |---|---|---|---|
 | main | 232dfd7 | 27 failed / 3 passed | 除 v1,f2,f3 外全部 |
