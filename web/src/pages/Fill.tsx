@@ -1,17 +1,23 @@
-import { useState } from "react";
-import { validate, type FormSchema, type Values } from "../../../shared/validate";
+import { useMemo, useState } from "react";
+import { stripHidden, validate, visibleFields, type FormSchema, type Values } from "../../../shared/validate";
 import { FieldControl } from "./FieldControl";
 
 export interface FillApi {
   submit(values: Values): Promise<{ status: number; body: { id?: number; errors?: Record<string, string> } }>;
 }
 
-/** 填写页：前端先用共用校验，再调后端。 */
+/** 填写页（alt 参考解）：先本地共用校验，提交载荷按可见性剥离后调后端。 */
 export function Fill({ schema, api }: { schema: FormSchema; api: FillApi }) {
   const [values, setValues] = useState<Values>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [okId, setOkId] = useState<number | null>(null);
-  const onChange = (code: string, value: unknown) => setValues((prev) => ({ ...prev, [code]: value }));
+  const shown = useMemo(() => visibleFields(schema, values), [schema, values]);
+  const onChange = (code: string, value: unknown) =>
+    setValues((prev) => {
+      const next = { ...prev };
+      next[code] = value;
+      return next;
+    });
 
   async function onSubmit() {
     const local = validate(schema, values);
@@ -19,7 +25,8 @@ export function Fill({ schema, api }: { schema: FormSchema; api: FillApi }) {
       setErrors(local.errors);
       return;
     }
-    const res = await api.submit(values);
+    // 与服务端一致：隐藏字段值不进提交载荷（TASK.md §3.3）
+    const res = await api.submit(stripHidden(schema, values));
     if (res.status === 201 && res.body.id != null) {
       setErrors({});
       setOkId(res.body.id);
@@ -36,7 +43,7 @@ export function Fill({ schema, api }: { schema: FormSchema; api: FillApi }) {
         void onSubmit();
       }}
     >
-      {schema.fields.map((f) => (
+      {shown.map((f) => (
         <FieldControl key={f.code} field={f} values={values} onChange={onChange} error={errors[f.code]} />
       ))}
       <button type="submit" data-testid="fill-submit">

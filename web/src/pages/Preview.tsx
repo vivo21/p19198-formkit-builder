@@ -1,17 +1,23 @@
-import { useState } from "react";
-import type { FormSchema, Values } from "../../../shared/validate";
+import { useMemo, useState } from "react";
+import { visibleFields, type FormSchema, type Values } from "../../../shared/validate";
 import { FieldControl } from "./FieldControl";
 
 /**
- * 表单预览：按当前输入值重算字段可见性。
- * 初始实现没有应用 visibleWhen 规则（所有字段恒显示）。
+ * 表单预览（alt 参考解）：可见字段列表用 useMemo 缓存，
+ * 仅在 schema 或输入值变化时重算 visibleWhen（TASK.md §3.3）。
  */
 export function Preview({ schema }: { schema: FormSchema }) {
   const [values, setValues] = useState<Values>({});
-  const onChange = (code: string, value: unknown) => setValues((prev) => ({ ...prev, [code]: value }));
+  const shown = useMemo(() => visibleFields(schema, values), [schema, values]);
+  const onChange = (code: string, value: unknown) =>
+    setValues((prev) => {
+      const next = { ...prev };
+      next[code] = value;
+      return next;
+    });
   return (
     <div data-testid="preview">
-      {schema.fields.map((f) => (
+      {shown.map((f) => (
         <FieldControl key={f.code} field={f} values={values} onChange={onChange} />
       ))}
     </div>
