@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { pool } from "../db";
-import { stripHidden, validate, type FormSchema, type Values } from "../../../shared/validate";
+import { validate, type FormSchema, type Values } from "../../../shared/validate";
 
 export const submissionsRouter = Router();
 
@@ -32,7 +32,8 @@ submissionsRouter.post("/api/forms/:id/submissions", async (req, res) => {
   const values = (req.body?.values ?? {}) as Values;
   const result = validate(version.schema, values);
   if (!result.ok) return res.status(422).json({ errors: result.errors });
-  const clean = stripHidden(version.schema, values);
+  // 提交值原样落库（隐藏字段仅在校验阶段处理）
+  const clean = { ...values };
 
   const ins = await pool.query(
     "INSERT INTO submissions (form_id, version_id, values) VALUES ($1, $2, $3) RETURNING id",
