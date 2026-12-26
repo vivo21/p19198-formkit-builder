@@ -3,7 +3,7 @@
  * 端口约定：判分器起的进程一律随机空闲端口。
  * 判分库口令 clawhunt123 属本机测试环境约定（见 TASK.md §4），非任何真实凭据。
  */
-import { spawn } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,18 @@ export function freePort(): Promise<number> {
       srv.close(() => resolve(port));
     });
     srv.on("error", reject);
+  });
+}
+
+/**
+ * 每个测试文件开始前把库恢复到种子态（种子脚本自带 TRUNCATE，幂等），
+ * 使各文件互不污染、计数断言与文件执行顺序无关。
+ */
+export function resetDb(): void {
+  execSync("node scripts/seed.mjs", {
+    cwd: REPO_ROOT,
+    env: { ...process.env, FORMKIT_DB_URL: DB_URL },
+    stdio: "ignore",
   });
 }
 

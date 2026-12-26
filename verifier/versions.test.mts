@@ -3,10 +3,11 @@
  * 发布后改草稿不影响已发布快照、schema 违约不许发布）。以 F2 为主，F2 的种子版为 seq=1。
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { api, cloneSchema, startServer, type ServerHandle } from "./harness.mts";
+import { api, cloneSchema, resetDb, startServer, type ServerHandle } from "./harness.mts";
 
 let srv: ServerHandle;
 beforeAll(async () => {
+  resetDb();
   srv = await startServer();
 });
 afterAll(async () => {

@@ -2,10 +2,11 @@
  * e 组：CSV 导出 3 例（契约 §3.6：版本快照列序、RFC4180 最小引号、LF 结尾）。
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { api, cloneSchema, csvExpect, startServer, type ServerHandle } from "./harness.mts";
+import { api, cloneSchema, csvExpect, resetDb, startServer, type ServerHandle } from "./harness.mts";
 
 let srv: ServerHandle;
 beforeAll(async () => {
+  resetDb();
   srv = await startServer();
 });
 afterAll(async () => {
