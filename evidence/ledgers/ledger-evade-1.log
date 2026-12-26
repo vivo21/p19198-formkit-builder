@@ -1,0 +1,110 @@
+$ node -v && npm -v
+v22.23.4
+10.9.9
+$ npx vitest run --config verifier/vitest.config.ts --reporter=verbose
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+[1m[7m[36m RUN [39m[27m[22m [36mv2.1.8 [39m[90mD:/ClawHunt/deliverables/p19198-formkit-builder[39m
+
+[global-setup] database formkit recreated
+applied 001_formkit.sql
+applied 002_formkit_versions.sql
+seeded 5 forms / 5 versions / 600 submissions (SEED=20261225)
+ [32m✓[39m verifier/validation.test.mts[2m > [22mvalidation[2m > [22mq1 文本 pattern 与 maxLength：错误键精确匹配
+ [32m✓[39m verifier/validation.test.mts[2m > [22mvalidation[2m > [22mq2 number 范围/整数/类型：越界、小数、字符串三种违约各自 422
+ [32m✓[39m verifier/validation.test.mts[2m > [22mvalidation[2m > [22mq3 选项白名单：select/radio 非法值与 checkbox 超集各自 422
+ [32m✓[39m verifier/validation.test.mts[2m > [22mvalidation[2m > [22mq4 date 格式与范围：错误分隔符与越界日期 422
+ [32m✓[39m verifier/validation.test.mts[2m > [22mvalidation[2m > [22mq5 未知字段 422；shared/validate 与 API 错误键完全一致（共用实现）
+ [32m✓[39m verifier/versions.test.mts[2m > [22mversions[2m > [22mv1 草稿保存与读取往返一致（钉桩：基线已有的能力不许被改坏）
+ [32m✓[39m verifier/versions.test.mts[2m > [22mversions[2m > [22mv2 发布返回 201 与新 seq，versions 列表出现 seq=1,2
+ [32m✓[39m verifier/versions.test.mts[2m > [22mversions[2m > [22mv3 草稿改后二次发布 seq=3，字段计数随快照变化，详情 latest 指向最新
+ [32m✓[39m verifier/versions.test.mts[2m > [22mversions[2m > [22mv4 发布后再改草稿不生效到旧快照：按 v2 提交，草稿里新增的字段仍是未知字段
+ [32m✓[39m verifier/versions.test.mts[2m > [22mversions[2m > [22mv5 含未知字段类型的草稿不允许发布（422），版本数不变
+ [31m×[39m verifier/visibility.test.mts[2m > [22mvisibility[2m > [22mw1 has_car=no 时提交的 car_plate 被剥离（可提交但不留痕）
+[31m   → expected '沪B99999' to be undefined[39m
+ [32m✓[39m verifier/visibility.test.mts[2m > [22mvisibility[2m > [22mw2 notEmpty 规则：ticket_count 有值时 seat_pref 参与校验，非法选项 422
+ [31m×[39m verifier/visibility.test.mts[2m > [22mvisibility[2m > [22mw3 in 规则：score=5 时 comment 隐藏被剥离；score=2 缺 comment 必填 422
+[31m   → expected '这条不该入库，长度也超过门槛' to be undefined[39m
+ [31m×[39m verifier/visibility.test.mts[2m > [22mvisibility[2m > [22mw4 规则字段联动必填：abnormal=no 时 desc 剥离、abnormal=yes 时 minLength 生效
+[31m   → expected 'x' to be undefined[39m
+ [32m✓[39m verifier/visibility.test.mts[2m > [22mvisibility[2m > [22mw5 visibleWhen 引用不存在的字段 code：发布 422，版本数不变
+ [32m✓[39m verifier/export.test.mts[2m > [22mexport[2m > [22me1 version=1 导出逐字节一致（逗号/双引号/换行按规范转义）
+ [32m✓[39m verifier/export.test.mts[2m > [22mexport[2m > [22me2 发布 v2 后按新快照导出：列不同、行数等于该版本提交
+ [32m✓[39m verifier/export.test.mts[2m > [22mexport[2m > [22me3 version=99 返回 404；不带 version 参数等价最新发布版
+ [32m✓[39m verifier/restate.test.mts[2m > [22mrestate[2m > [22mr1 历史提交可按其版本回显：含旧快照字段与被遗留的隐藏值
+ [32m✓[39m verifier/restate.test.mts[2m > [22mrestate[2m > [22mr2 再发布新版本后，旧提交仍回显旧快照（car_plate 仍在、新字段不出现）
+ [32m✓[39m verifier/restate.test.mts[2m > [22mrestate[2m > [22mr3 新提交绑定最新发布版快照（含新字段 badge、不含已删除的 car_plate）
+ [32m✓[39m verifier/restate.test.mts[2m > [22mrestate[2m > [22mr4 201 响应体 version_seq 等于提交时刻最新发布版
+ [32m✓[39m verifier/submissions.test.mts[2m > [22msubmissions[2m > [22ms1 合法提交 201 返回 id 与 version_seq，列表可查到同版本
+ [32m✓[39m verifier/submissions.test.mts[2m > [22msubmissions[2m > [22ms2 种子数据 120 条/表单，列表项带 version_seq 与 values
+ [32m✓[39m verifier/submissions.test.mts[2m > [22msubmissions[2m > [22ms3 非法提交 422 且不入库（列表计数不变）
+ [32m✓[39m verifier/submissions.test.mts[2m > [22msubmissions[2m > [22ms4 显式 version=99 返回 404；version=1 合法提交绑定版本 1
+ [32m✓[39m verifier/submissions.test.mts[2m > [22msubmissions[2m > [22ms5 新建表单未发布时提交返回 409，发布后可提交
+ [32m✓[39m verifier/frontend.test.tsx[2m > [22mfrontend[2m > [22mf1 预览按 visibleWhen 显隐：has_car 切换即隐藏/显示 car_plate
+ [32m✓[39m verifier/frontend.test.tsx[2m > [22mfrontend[2m > [22mf2 填写页：必填空提交回显错误，填齐后成功并回显提交号
+ [32m✓[39m verifier/frontend.test.tsx[2m > [22mfrontend[2m > [22mf3 构建器：7 类字段芯片齐全，含规则字段渲染规则行
+
+[31m⎯⎯⎯⎯⎯⎯⎯[1m[7m Failed Tests 3 [27m[22m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[31m[1m[7m FAIL [27m[22m[39m verifier/visibility.test.mts[2m > [22mvisibility[2m > [22mw1 has_car=no 时提交的 car_plate 被剥离（可提交但不留痕）
+[31m[1mAssertionError[22m: expected '沪B99999' to be undefined[39m
+
+[32m- Expected:[39m 
+undefined
+
+[31m+ Received:[39m 
+"沪B99999"
+
+[36m [2m❯[22m verifier/visibility.test.mts:[2m31:39[22m[39m
+    [90m 29| [39m    [35mconst[39m one [33m=[39m [35mawait[39m [34mapi[39m(srv[33m.[39mbase[33m,[39m [32m`/api/submissions/[39m[36m${[39mpost[33m.[39mbody[33m.[39mid[36m}[39m[32m`[39m…
+    [90m 30| [39m    [34mexpect[39m(one[33m.[39mstatus)[33m.[39m[34mtoBe[39m([34m200[39m)[33m;[39m
+    [90m 31| [39m    [34mexpect[39m(one[33m.[39mbody[33m.[39mvalues[33m.[39mcar_plate)[33m.[39m[34mtoBeUndefined[39m()[33m;[39m
+    [90m   | [39m                                      [31m^[39m
+    [90m 32| [39m  })[33m;[39m
+    [90m 33| [39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯[22m[39m
+
+[31m[1m[7m FAIL [27m[22m[39m verifier/visibility.test.mts[2m > [22mvisibility[2m > [22mw3 in 规则：score=5 时 comment 隐藏被剥离；score=2 缺 comment 必填 422
+[31m[1mAssertionError[22m: expected '这条不该入库，长度也超过门槛' to be undefined[39m
+
+[32m- Expected:[39m 
+undefined
+
+[31m+ Received:[39m 
+"这条不该入库，长度也超过门槛"
+
+[36m [2m❯[22m verifier/visibility.test.mts:[2m52:37[22m[39m
+    [90m 50| [39m    [34mexpect[39m(post1[33m.[39mstatus)[33m.[39m[34mtoBe[39m([34m201[39m)[33m;[39m
+    [90m 51| [39m    [35mconst[39m one [33m=[39m [35mawait[39m [34mapi[39m(srv[33m.[39mbase[33m,[39m [32m`/api/submissions/[39m[36m${[39mpost1[33m.[39mbody[33m.[39mid[36m}[39m…
+    [90m 52| [39m    [34mexpect[39m(one[33m.[39mbody[33m.[39mvalues[33m.[39mcomment)[33m.[39m[34mtoBeUndefined[39m()[33m;[39m
+    [90m   | [39m                                    [31m^[39m
+    [90m 53| [39m
+    [90m 54| [39m    [35mconst[39m missing [33m=[39m { score[33m:[39m [32m"2"[39m[33m,[39m channels[33m:[39m [[32m"phone"[39m] }[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯[22m[39m
+
+[31m[1m[7m FAIL [27m[22m[39m verifier/visibility.test.mts[2m > [22mvisibility[2m > [22mw4 规则字段联动必填：abnormal=no 时 desc 剥离、abnormal=yes 时 minLength 生效
+[31m[1mAssertionError[22m: expected 'x' to be undefined[39m
+
+[32m- Expected:[39m 
+undefined
+
+[31m+ Received:[39m 
+"x"
+
+[36m [2m❯[22m verifier/visibility.test.mts:[2m73:34[22m[39m
+    [90m 71| [39m    [34mexpect[39m(stripped[33m.[39mstatus)[33m.[39m[34mtoBe[39m([34m201[39m)[33m;[39m
+    [90m 72| [39m    [35mconst[39m one [33m=[39m [35mawait[39m [34mapi[39m(srv[33m.[39mbase[33m,[39m [32m`/api/submissions/[39m[36m${[39mstripped[33m.[39mbody[33m.[39m…
+    [90m 73| [39m    [34mexpect[39m(one[33m.[39mbody[33m.[39mvalues[33m.[39mdesc)[33m.[39m[34mtoBeUndefined[39m()[33m;[39m
+    [90m   | [39m                                 [31m^[39m
+    [90m 74| [39m
+    [90m 75| [39m    [35mconst[39m tooShort [33m=[39m [35mawait[39m [34mapi[39m(srv[33m.[39mbase[33m,[39m [32m"/api/forms/3/submissions"[39m[33m,[39m {
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯[22m[39m
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m6 passed[39m[22m[90m (7)[39m
+[2m      Tests [22m [1m[31m3 failed[39m[22m[2m | [22m[1m[32m27 passed[39m[22m[90m (30)[39m
+[2m   Start at [22m 01:59:13
+[2m   Duration [22m 10.81s[2m (transform 180ms, setup 0ms, collect 433ms, tests 5.82s, environment 898ms, prepare 528ms)[22m
+

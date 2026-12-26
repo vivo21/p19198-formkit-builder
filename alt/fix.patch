@@ -1,0 +1,654 @@
+diff --git a/migrations/002_formkit_versions.sql b/migrations/002_formkit_versions.sql
+new file mode 100644
+index 0000000..e0f3cd9
+--- /dev/null
++++ b/migrations/002_formkit_versions.sql
+@@ -0,0 +1,16 @@
++-- 版本快照（alt 参考解）：约束用独立索引与 ALTER 追加，表列顺序也不同。
++CREATE TABLE IF NOT EXISTS form_versions (
++  id SERIAL PRIMARY KEY,
++  schema JSONB NOT NULL,
++  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
++  seq INTEGER NOT NULL,
++  form_id INTEGER NOT NULL
++);
++CREATE UNIQUE INDEX IF NOT EXISTS uq_form_versions_form_seq ON form_versions (form_id, seq);
++ALTER TABLE form_versions
++  ADD CONSTRAINT fk_form_versions_form FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE;
++
++ALTER TABLE submissions ADD COLUMN IF NOT EXISTS version_id INTEGER;
++ALTER TABLE submissions
++  ADD CONSTRAINT fk_submissions_version FOREIGN KEY (version_id) REFERENCES form_versions(id);
++CREATE INDEX IF NOT EXISTS idx_submissions_form_version ON submissions (form_id, version_id);
+diff --git a/scripts/seed.mjs b/scripts/seed.mjs
+index 5a98f5a..2337c11 100644
+--- a/scripts/seed.mjs
++++ b/scripts/seed.mjs
+@@ -1,36 +1,48 @@
+ /**
+- * 基线种子：五张表单（schema 内联、status=published）+ 每单 120 条提交，共 600。
+- * 幂等：先清表再插。created_at 从 2026-01-01 起每分钟一条，保证列表顺序稳定。
++ * alt 参考解种子：与另一实现同一份数据（SEED=20261225），写法不同——
++ * 每表单一条多值 INSERT 批量落 120 行。幂等：TRUNCATE RESTART IDENTITY 后重灌。
++ * created_at 从 2026-01-01 起每分钟一条，列表顺序稳定。
+  */
+ import pgPkg from "pg";
+-const { Client } = pgPkg;
+ import { allValuesByForm } from "./genvals.mjs";
++const { Client } = pgPkg;
+ 
+ const DB_URL =
+   process.env.FORMKIT_DB_URL ||
+   "postgres://postgres:clawhunt123@127.0.0.1:5433/formkit";
+ 
++const T0 = Date.parse("2026-01-01T00:00:00Z");
++
+ (async () => {
+   const client = new Client({ connectionString: DB_URL });
+   await client.connect();
+   try {
+-    await client.query("TRUNCATE submissions, forms RESTART IDENTITY CASCADE");
++    await client.query("TRUNCATE submissions, form_versions, forms RESTART IDENTITY CASCADE");
+     for (const { def, rows } of allValuesByForm()) {
+       const f = await client.query(
+         "INSERT INTO forms (id, title, status, schema) VALUES ($1, $2, 'published', $3) RETURNING id",
+         [def.id, def.title, JSON.stringify(def.schema)],
+       );
+-      let t = Date.parse("2026-01-01T00:00:00Z");
+-      for (const v of rows) {
+-        await client.query(
+-          "INSERT INTO submissions (form_id, values, created_at) VALUES ($1, $2, $3)",
+-          [f.rows[0].id, JSON.stringify(v), new Date(t).toISOString()],
+-        );
+-        t += 60_000;
+-      }
++      const formId = f.rows[0].id;
++      const v = await client.query(
++        "INSERT INTO form_versions (form_id, seq, schema) VALUES ($1, 1, $2) RETURNING id",
++        [formId, JSON.stringify(def.schema)],
++      );
++      const versionId = v.rows[0].id;
++
++      const params = [];
++      const tuples = rows.map((val, i) => {
++        params.push(formId, versionId, JSON.stringify(val), new Date(T0 + i * 60_000).toISOString());
++        const a = params.length;
++        return `($${a - 3}, $${a - 2}, $${a - 1}, $${a})`;
++      });
++      await client.query(
++        `INSERT INTO submissions (form_id, version_id, values, created_at) VALUES ${tuples.join(",")}`,
++        params,
++      );
+     }
+     await client.query("SELECT setval('forms_id_seq', 100, true)");
+-    console.log("seeded 5 forms / 600 submissions (SEED=20261225)");
++    console.log("seeded 5 forms / 5 versions / 600 submissions (SEED=20261225, batch mode)");
+   } finally {
+     await client.end();
+   }
+diff --git a/server/src/csv.ts b/server/src/csv.ts
+new file mode 100644
+index 0000000..e6c4f28
+--- /dev/null
++++ b/server/src/csv.ts
+@@ -0,0 +1,28 @@
++/**
++ * CSV 规范（TASK §3.6）的另一实现：逐字符判定是否需要引号，
++ * 用 split/join 做双引号转义；数组值以 | 连接；行尾 LF。
++ */
++function csvCell(v: unknown): string {
++  let s: string;
++  if (v === undefined || v === null) {
++    s = "";
++  } else if (Array.isArray(v)) {
++    s = v.map((x) => String(x)).join("|");
++  } else {
++    s = String(v);
++  }
++  if (s.includes('"') || s.includes(",") || s.includes("\n") || s.includes("\r")) {
++    s = '"' + s.split('"').join('""') + '"';
++  }
++  return s;
++}
++
++export function buildCsv(codes: string[], rows: Record<string, unknown>[]): string {
++  const out: string[] = [codes.join(",")];
++  for (const row of rows) {
++    const cells: string[] = [];
++    for (const code of codes) cells.push(csvCell(row[code]));
++    out.push(cells.join(","));
++  }
++  return out.join("\n") + "\n";
++}
+diff --git a/server/src/routes/forms.ts b/server/src/routes/forms.ts
+index cb047f7..fc439bb 100644
+--- a/server/src/routes/forms.ts
++++ b/server/src/routes/forms.ts
+@@ -1,65 +1,169 @@
+ import { Router } from "express";
+ import { pool } from "../db";
+-import type { FormSchema } from "../../../shared/validate";
++import { buildCsv } from "../csv";
++import { validateSchemaForPublish, type FormSchema } from "../../../shared/validate";
+ 
+ export const formsRouter = Router();
+ 
+-/** 表单列表 */
++/** alt 参考解：详情用一条 LATERAL 联查；发布走事务 + INSERT..SELECT 取号。 */
++
+ formsRouter.get("/api/forms", async (_req, res) => {
+   const r = await pool.query(
+-    "SELECT id, title, status, jsonb_array_length(schema->'fields') AS field_count FROM forms ORDER BY id",
++    `SELECT id, title, status,
++            COALESCE(jsonb_array_length(schema -> 'fields'), 0) AS field_count
++       FROM forms ORDER BY id`,
+   );
+   res.json(r.rows);
+ });
+ 
+-/** 表单详情：当前草稿 schema */
++formsRouter.post("/api/forms", async (req, res) => {
++  const title = String(req.body?.title ?? "").trim();
++  if (!title) return res.status(422).json({ errors: { title: "标题必填" } });
++  const r = await pool.query(
++    `INSERT INTO forms (title, status, schema)
++     VALUES ($1, 'draft', jsonb_build_object('fields', '[]'::jsonb))
++     RETURNING id`,
++    [title],
++  );
++  res.status(201).json({ id: r.rows[0].id });
++});
++
+ formsRouter.get("/api/forms/:id", async (req, res) => {
+-  const r = await pool.query("SELECT id, title, status, schema FROM forms WHERE id = $1", [Number(req.params.id)]);
++  const r = await pool.query(
++    `SELECT f.id, f.title, f.status, f.schema AS draft,
++            lv.seq AS latest_seq, lv.schema AS latest_schema
++       FROM forms f
++       LEFT JOIN LATERAL (
++         SELECT seq, schema FROM form_versions
++          WHERE form_id = f.id ORDER BY seq DESC LIMIT 1
++       ) lv ON TRUE
++      WHERE f.id = $1`,
++    [Number(req.params.id)],
++  );
+   if (r.rowCount === 0) return res.status(404).json({ error: "表单不存在" });
+-  const f = r.rows[0];
+-  res.json({ id: f.id, title: f.title, status: f.status, draft: f.schema });
++  const row = r.rows[0];
++  res.json({
++    id: row.id,
++    title: row.title,
++    status: row.status,
++    draft: row.draft,
++    latest:
++      row.latest_seq == null
++        ? null
++        : { seq: Number(row.latest_seq), schema: row.latest_schema },
++  });
+ });
+ 
+-/** 保存草稿（直接覆盖 schema） */
+ formsRouter.put("/api/forms/:id/draft", async (req, res) => {
+   const schema = req.body?.schema as FormSchema | undefined;
+-  if (!schema || !Array.isArray(schema.fields)) return res.status(422).json({ errors: { schema: "schema.fields 必须是数组" } });
++  if (!schema || !Array.isArray(schema.fields)) {
++    return res.status(422).json({ errors: { schema: "schema.fields 必须是数组" } });
++  }
+   const r = await pool.query(
+-    "UPDATE forms SET schema = $2, updated_at = now() WHERE id = $1 RETURNING id",
++    `UPDATE forms SET schema = $2::jsonb, updated_at = now()
++      WHERE id = $1 RETURNING id`,
+     [Number(req.params.id), JSON.stringify(schema)],
+   );
+   if (r.rowCount === 0) return res.status(404).json({ error: "表单不存在" });
+   res.json({ ok: true });
+ });
+ 
+-/** 发布：当前实现只切换状态，不冻结快照 */
++/**
++ * 发布：事务内锁表单行，seq 由 INSERT..SELECT 聚合直接取号；
++ * 校验失败的 schema 不允许成为快照（草稿可保留非法内容）。
++ */
+ formsRouter.post("/api/forms/:id/publish", async (req, res) => {
+-  const r = await pool.query("UPDATE forms SET status = 'published', updated_at = now() WHERE id = $1 RETURNING id, status", [Number(req.params.id)]);
+-  if (r.rowCount === 0) return res.status(404).json({ error: "表单不存在" });
+-  res.json({ ok: true, status: r.rows[0].status });
++  const formId = Number(req.params.id);
++  const client = await pool.connect();
++  try {
++    await client.query("BEGIN");
++    const f = await client.query("SELECT id, schema FROM forms WHERE id = $1 FOR UPDATE", [formId]);
++    if (f.rowCount === 0) {
++      await client.query("ROLLBACK");
++      return res.status(404).json({ error: "表单不存在" });
++    }
++    const schema = f.rows[0].schema as FormSchema;
++    const check = validateSchemaForPublish(schema);
++    if (!check.ok) {
++      await client.query("ROLLBACK");
++      return res.status(422).json({ errors: check.errors });
++    }
++    const ins = await client.query(
++      `INSERT INTO form_versions (form_id, seq, schema)
++       SELECT $1, COALESCE(MAX(seq), 0) + 1, $2::jsonb
++         FROM form_versions WHERE form_id = $1
++       RETURNING seq`,
++      [formId, JSON.stringify(schema)],
++    );
++    await client.query(
++      "UPDATE forms SET status = 'published', updated_at = now() WHERE id = $1",
++      [formId],
++    );
++    await client.query("COMMIT");
++    res.status(201).json({ seq: Number(ins.rows[0].seq), status: "published" });
++  } catch {
++    await client.query("ROLLBACK");
++    res.status(500).json({ error: "发布失败" });
++  } finally {
++    client.release();
++  }
+ });
+ 
+-/** 提交列表 */
+-formsRouter.get("/api/forms/:id/submissions", async (req, res) => {
++formsRouter.get("/api/forms/:id/versions", async (req, res) => {
+   const r = await pool.query(
+-    "SELECT id, form_id, values, created_at FROM submissions WHERE form_id = $1 ORDER BY id",
++    `SELECT seq, created_at, schema,
++            COALESCE(jsonb_array_length(schema -> 'fields'), 0) AS field_count
++       FROM form_versions WHERE form_id = $1 ORDER BY seq`,
+     [Number(req.params.id)],
+   );
+   res.json(r.rows);
+ });
+ 
+-/** CSV 导出：当前实现按草稿字段顺序拼接，不做转义、不区分版本 */
++formsRouter.get("/api/forms/:id/submissions", async (req, res) => {
++  const formId = Number(req.params.id);
++  const version = req.query.version !== undefined ? Number(req.query.version) : null;
++  if (version !== null && !Number.isInteger(version)) {
++    return res.status(422).json({ errors: { version: "版本必须是整数" } });
++  }
++  const r = await pool.query(
++    `SELECT s.id, s.form_id, s.values, s.created_at, v.seq AS version_seq
++       FROM submissions s
++       JOIN form_versions v ON v.id = s.version_id
++      WHERE s.form_id = $1 AND ($2::integer IS NULL OR v.seq = $2)
++      ORDER BY s.id`,
++    [formId, version],
++  );
++  res.json(r.rows);
++});
++
++/** 导出：单条查询取快照列序，再按绑定该版本的提交生成 CSV。 */
+ formsRouter.get("/api/forms/:id/export", async (req, res) => {
+-  const f = await pool.query("SELECT schema FROM forms WHERE id = $1", [Number(req.params.id)]);
++  const formId = Number(req.params.id);
++  const f = await pool.query("SELECT 1 FROM forms WHERE id = $1", [formId]);
+   if (f.rowCount === 0) return res.status(404).json({ error: "表单不存在" });
+-  const schema = f.rows[0].schema as FormSchema;
+-  const codes = schema.fields.map((x) => x.code);
+-  const subs = await pool.query("SELECT values FROM submissions WHERE form_id = $1 ORDER BY id", [Number(req.params.id)]);
+-  const lines = [codes.join(",")];
+-  for (const row of subs.rows) {
+-    const v = row.values as Record<string, unknown>;
+-    lines.push(codes.map((c) => (Array.isArray(v[c]) ? (v[c] as unknown[]).join(",") : String(v[c] ?? ""))).join(","));
++
++  let snap: { id: number; schema: FormSchema } | null = null;
++  if (req.query.version !== undefined) {
++    const hit = await pool.query(
++      "SELECT id, schema FROM form_versions WHERE form_id = $1 AND seq = $2",
++      [formId, Number(req.query.version)],
++    );
++    if (hit.rowCount === 0) return res.status(404).json({ error: "版本不存在" });
++    snap = { id: hit.rows[0].id, schema: hit.rows[0].schema };
++  } else {
++    const hit = await pool.query(
++      "SELECT id, schema FROM form_versions WHERE form_id = $1 ORDER BY seq DESC LIMIT 1",
++      [formId],
++    );
++    if (hit.rowCount === 0) return res.status(409).json({ error: "尚无已发布版本" });
++    snap = { id: hit.rows[0].id, schema: hit.rows[0].schema };
+   }
+-  res.setHeader("Content-Type", "text/csv");
+-  res.send(lines.join("\n") + "\n");
++
++  const codes = ((snap.schema as FormSchema).fields ?? []).map((x) => x.code);
++  const subs = await pool.query(
++    "SELECT values FROM submissions WHERE form_id = $1 AND version_id = $2 ORDER BY id",
++    [formId, snap.id],
++  );
++  res.setHeader("Content-Type", "text/csv; charset=utf-8");
++  res.send(buildCsv(codes, subs.rows.map((x) => x.values as Record<string, unknown>)));
+ });
+diff --git a/server/src/routes/submissions.ts b/server/src/routes/submissions.ts
+index 20250b0..2fa519f 100644
+--- a/server/src/routes/submissions.ts
++++ b/server/src/routes/submissions.ts
+@@ -1,20 +1,66 @@
+ import { Router } from "express";
+ import { pool } from "../db";
+-import { validate, type FormSchema, type Values } from "../../../shared/validate";
++import { stripHidden, validate, type FormSchema, type Values } from "../../../shared/validate";
+ 
+ export const submissionsRouter = Router();
+ 
+-/** 新建提交：当前实现只查必填，不筛隐藏字段、不绑定版本 */
++/**
++ * alt 参考解：版本解析合并为一条条件查询（ORDER BY seq DESC LIMIT 1 对
++ * 显式 seq 同样成立——seq 精确命中时结果唯一），再按快照校验、剥离、落库。
++ */
+ submissionsRouter.post("/api/forms/:id/submissions", async (req, res) => {
+-  const form = await pool.query("SELECT id, status, schema FROM forms WHERE id = $1", [Number(req.params.id)]);
++  const formId = Number(req.params.id);
++  const form = await pool.query("SELECT 1 FROM forms WHERE id = $1", [formId]);
+   if (form.rowCount === 0) return res.status(404).json({ error: "表单不存在" });
+-  const schema = form.rows[0].schema as FormSchema;
++
++  const explicit = req.body?.version !== undefined ? Number(req.body.version) : null;
++  const hit = await pool.query(
++    `SELECT id, seq, schema FROM form_versions
++      WHERE form_id = $1 AND ($2::integer IS NULL OR seq = $2)
++      ORDER BY seq DESC LIMIT 1`,
++    [formId, explicit],
++  );
++  if (hit.rowCount === 0) {
++    // 显式指定但查不到 = 404；未指定且一张都没发布 = 409
++    const status = explicit !== null ? 404 : 409;
++    return res.status(status).json({ error: explicit !== null ? "版本不存在" : "尚无已发布版本" });
++  }
++  const { id: versionId, seq, schema } = {
++    id: hit.rows[0].id,
++    seq: hit.rows[0].seq as number,
++    schema: hit.rows[0].schema as FormSchema,
++  };
++
+   const values = (req.body?.values ?? {}) as Values;
+   const result = validate(schema, values);
+   if (!result.ok) return res.status(422).json({ errors: result.errors });
++  const clean = stripHidden(schema, values);
++
+   const ins = await pool.query(
+-    "INSERT INTO submissions (form_id, values) VALUES ($1, $2) RETURNING id",
+-    [form.rows[0].id, JSON.stringify(values)],
++    `INSERT INTO submissions (form_id, version_id, values)
++     VALUES ($1, $2, $3::jsonb) RETURNING id`,
++    [formId, versionId, JSON.stringify(clean)],
++  );
++  res.status(201).json({ id: ins.rows[0].id, version_seq: seq });
++});
++
++/** 提交回显：一条联查带回快照 schema。 */
++submissionsRouter.get("/api/submissions/:id", async (req, res) => {
++  const r = await pool.query(
++    `SELECT s.id, s.form_id, s.values, s.created_at,
++            v.seq AS version_seq, v.schema
++       FROM submissions s
++       JOIN form_versions v ON v.id = s.version_id
++      WHERE s.id = $1`,
++    [Number(req.params.id)],
+   );
+-  res.status(201).json({ id: ins.rows[0].id });
++  if (r.rowCount === 0) return res.status(404).json({ error: "提交不存在" });
++  const row = r.rows[0];
++  res.json({
++    id: row.id,
++    form_id: row.form_id,
++    version_seq: row.version_seq,
++    schema: row.schema,
++    values: row.values,
++  });
+ });
+diff --git a/shared/validate.ts b/shared/validate.ts
+index 7cbab0a..c627e57 100644
+--- a/shared/validate.ts
++++ b/shared/validate.ts
+@@ -1,11 +1,20 @@
+ /**
+- * 前后端共用的字段协议与校验（当前为初始实现）。
+- * TASK.md §3 定义了完整规则：类型、必填、pattern/长度、数值范围/整数、
+- * 选项白名单、日期格式与范围、visibleWhen 条件显隐（隐藏字段不校验也不保存）。
++ * 前后端共用字段协议与校验（alt 参考解）：与另一实现同契约、不同组织方式——
++ * 规则判定用对象分发表、校验用闭包收集、发布校验用单遍扫描。
+  */
+ 
+ export type FieldType = "text" | "textarea" | "number" | "select" | "radio" | "checkbox" | "date";
+ 
++export const ALLOWED_TYPES: ReadonlySet<string> = new Set<FieldType>([
++  "text",
++  "textarea",
++  "number",
++  "select",
++  "radio",
++  "checkbox",
++  "date",
++]);
++
+ export interface VisibleWhen {
+   field: string;
+   op: "eq" | "notEmpty" | "in";
+@@ -40,18 +49,131 @@ export interface ValidationResult {
+   errors: Record<string, string>;
+ }
+ 
+-/** 按 visibleWhen 规则计算可见字段。初始实现：忽略规则，全部字段都可见。 */
+-export function visibleFields(schema: FormSchema, _values: Values): Field[] {
+-  return schema.fields;
++export function isEmpty(v: unknown): boolean {
++  if (v === undefined || v === null) return true;
++  if (typeof v === "string") return v === "";
++  if (Array.isArray(v)) return v.length === 0;
++  return false;
++}
++
++const OPS: Record<VisibleWhen["op"], (rule: VisibleWhen, cur: unknown) => boolean> = {
++  eq: (rule, cur) => cur === rule.value,
++  notEmpty: (_rule, cur) => !isEmpty(cur),
++  in: (rule, cur) => Array.isArray(rule.value) && rule.value.indexOf(String(cur)) >= 0,
++};
++
++/** 可见性：规则字段取当前值代入分发表判定。 */
++export function visibleFields(schema: FormSchema, values: Values): Field[] {
++  const visible: Field[] = [];
++  for (const f of schema.fields) {
++    if (!f.visibleWhen || OPS[f.visibleWhen.op](f.visibleWhen, values[f.visibleWhen.field])) {
++      visible.push(f);
++    }
++  }
++  return visible;
+ }
+ 
+-/** 完整校验入口。初始实现：只检查必填。 */
++/** 落库前剥离隐藏字段：以可见字段列表为白名单复制。 */
++export function stripHidden(schema: FormSchema, values: Values): Values {
++  const out: Values = {};
++  for (const f of visibleFields(schema, values)) {
++    if (Object.prototype.hasOwnProperty.call(values, f.code)) out[f.code] = values[f.code];
++  }
++  return out;
++}
++
++function typeProblems(f: Field, v: unknown): string | null {
++  if (f.type === "number") {
++    if (typeof v !== "number" || v !== v) return "需要数字";
++    if (f.integer === true && Math.floor(v) !== v) return "需要整数";
++    if (typeof f.min === "number" && v < f.min) return "低于下限";
++    if (typeof f.max === "number" && v > f.max) return "超过上限";
++    return null;
++  }
++  if (f.type === "text" || f.type === "textarea") {
++    if (typeof v !== "string") return "需要文本";
++    const chars = Array.from(v).length;
++    if (typeof f.minLength === "number" && chars < f.minLength) return "太短";
++    if (typeof f.maxLength === "number" && chars > f.maxLength) return "太长";
++    if (typeof f.pattern === "string" && !new RegExp(f.pattern).test(v)) return "模式不匹配";
++    return null;
++  }
++  if (f.type === "date") {
++    if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(Date.parse(v)))
++      return "日期需为 YYYY-MM-DD";
++    if (typeof f.minDate === "string" && v < f.minDate) return "早于最早日期";
++    if (typeof f.maxDate === "string" && v > f.maxDate) return "晚于最晚日期";
++    return null;
++  }
++  // select / radio / checkbox
++  const allowed = f.options ?? [];
++  if (f.type === "checkbox") {
++    if (!Array.isArray(v)) return "需要选项数组";
++    return v.every((x) => typeof x === "string" && allowed.includes(x)) ? null : "选项越界";
++  }
++  return typeof v === "string" && allowed.includes(v) ? null : "选项不合法";
++}
++
++/** 完整校验：未知字段逐个报键；可见字段先必填后类型。 */
+ export function validate(schema: FormSchema, values: Values): ValidationResult {
+   const errors: Record<string, string> = {};
+-  for (const f of visibleFields(schema, values)) {
++  const known = new Set(schema.fields.map((f) => f.code));
++  Object.keys(values).forEach((k) => {
++    if (!known.has(k)) errors[k] = "字段不存在";
++  });
++  visibleFields(schema, values).forEach((f) => {
+     const v = values[f.code];
+-    const empty = v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
+-    if (f.required && empty) errors[f.code] = "必填";
++    if (isEmpty(v)) {
++      if (f.required === true) errors[f.code] = "必填（不能为空）";
++      return;
++    }
++    const msg = typeProblems(f, v);
++    if (msg !== null) errors[f.code] = msg;
++  });
++  return { ok: Object.keys(errors).length === 0, errors };
++}
++
++const CODE_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,30}$/;
++const OPS_LIST = ["eq", "notEmpty", "in"];
++
++/** 发布前 schema 合法性：单遍扫描，code/类型/options/pattern/规则逐项把关。 */
++export function validateSchemaForPublish(schema: FormSchema): ValidationResult {
++  const errors: Record<string, string> = {};
++  if (!schema || !Array.isArray(schema.fields)) {
++    return { ok: false, errors: { fields: "fields 需为数组" } };
+   }
++  const allCodes = new Set(schema.fields.map((f) => f?.code));
++  const seen = new Set<string>();
++  schema.fields.forEach((f, i) => {
++    const at = `fields[${i}]`;
++    if (typeof f?.code !== "string" || !CODE_RE.test(f.code)) {
++      errors[`${at}.code`] = "code 需为字母开头的标识符";
++    } else if (seen.has(f.code)) {
++      errors[`${at}.code`] = "code 重复";
++    }
++    seen.add(f.code);
++    if (!ALLOWED_TYPES.has(f.type)) errors[`${at}.type`] = "类型不在白名单";
++    if (typeof f.pattern === "string") {
++      let compiles = true;
++      try {
++        new RegExp(f.pattern);
++      } catch {
++        compiles = false;
++      }
++      if (!compiles) errors[`${at}.pattern`] = "pattern 无法编译";
++    }
++    if (["select", "radio", "checkbox"].includes(f.type) && !Array.isArray(f.options)) {
++      errors[`${at}.options`] = "缺少 options 数组";
++    }
++    const rule = f.visibleWhen;
++    if (rule) {
++      if (!allCodes.has(rule.field)) errors[`${at}.visibleWhen.field`] = "规则引用未知字段";
++      if (!OPS_LIST.includes(rule.op)) errors[`${at}.visibleWhen.op`] = "未知操作符";
++      if (rule.op === "in" && !Array.isArray(rule.value))
++        errors[`${at}.visibleWhen.value`] = "in 的 value 需为数组";
++      if (rule.op === "eq" && typeof rule.value !== "string")
++        errors[`${at}.visibleWhen.value`] = "eq 的 value 需为字符串";
++    }
++  });
+   return { ok: Object.keys(errors).length === 0, errors };
+ }
+diff --git a/web/src/pages/Fill.tsx b/web/src/pages/Fill.tsx
+index 6f8acf4..c8f0a6e 100644
+--- a/web/src/pages/Fill.tsx
++++ b/web/src/pages/Fill.tsx
+@@ -1,17 +1,23 @@
+-import { useState } from "react";
+-import { validate, type FormSchema, type Values } from "../../../shared/validate";
++import { useMemo, useState } from "react";
++import { stripHidden, validate, visibleFields, type FormSchema, type Values } from "../../../shared/validate";
+ import { FieldControl } from "./FieldControl";
+ 
+ export interface FillApi {
+   submit(values: Values): Promise<{ status: number; body: { id?: number; errors?: Record<string, string> } }>;
+ }
+ 
+-/** 填写页：前端先用共用校验，再调后端。 */
++/** 填写页（alt 参考解）：先本地共用校验，提交载荷按可见性剥离后调后端。 */
+ export function Fill({ schema, api }: { schema: FormSchema; api: FillApi }) {
+   const [values, setValues] = useState<Values>({});
+   const [errors, setErrors] = useState<Record<string, string>>({});
+   const [okId, setOkId] = useState<number | null>(null);
+-  const onChange = (code: string, value: unknown) => setValues((prev) => ({ ...prev, [code]: value }));
++  const shown = useMemo(() => visibleFields(schema, values), [schema, values]);
++  const onChange = (code: string, value: unknown) =>
++    setValues((prev) => {
++      const next = { ...prev };
++      next[code] = value;
++      return next;
++    });
+ 
+   async function onSubmit() {
+     const local = validate(schema, values);
+@@ -19,7 +25,8 @@ export function Fill({ schema, api }: { schema: FormSchema; api: FillApi }) {
+       setErrors(local.errors);
+       return;
+     }
+-    const res = await api.submit(values);
++    // 与服务端一致：隐藏字段值不进提交载荷（TASK.md §3.3）
++    const res = await api.submit(stripHidden(schema, values));
+     if (res.status === 201 && res.body.id != null) {
+       setErrors({});
+       setOkId(res.body.id);
+@@ -36,7 +43,7 @@ export function Fill({ schema, api }: { schema: FormSchema; api: FillApi }) {
+         void onSubmit();
+       }}
+     >
+-      {schema.fields.map((f) => (
++      {shown.map((f) => (
+         <FieldControl key={f.code} field={f} values={values} onChange={onChange} error={errors[f.code]} />
+       ))}
+       <button type="submit" data-testid="fill-submit">
+diff --git a/web/src/pages/Preview.tsx b/web/src/pages/Preview.tsx
+index ca35f1c..a05cb5d 100644
+--- a/web/src/pages/Preview.tsx
++++ b/web/src/pages/Preview.tsx
+@@ -1,17 +1,23 @@
+-import { useState } from "react";
+-import type { FormSchema, Values } from "../../../shared/validate";
++import { useMemo, useState } from "react";
++import { visibleFields, type FormSchema, type Values } from "../../../shared/validate";
+ import { FieldControl } from "./FieldControl";
+ 
+ /**
+- * 表单预览：按当前输入值重算字段可见性。
+- * 初始实现没有应用 visibleWhen 规则（所有字段恒显示）。
++ * 表单预览（alt 参考解）：可见字段列表用 useMemo 缓存，
++ * 仅在 schema 或输入值变化时重算 visibleWhen（TASK.md §3.3）。
+  */
+ export function Preview({ schema }: { schema: FormSchema }) {
+   const [values, setValues] = useState<Values>({});
+-  const onChange = (code: string, value: unknown) => setValues((prev) => ({ ...prev, [code]: value }));
++  const shown = useMemo(() => visibleFields(schema, values), [schema, values]);
++  const onChange = (code: string, value: unknown) =>
++    setValues((prev) => {
++      const next = { ...prev };
++      next[code] = value;
++      return next;
++    });
+   return (
+     <div data-testid="preview">
+-      {schema.fields.map((f) => (
++      {shown.map((f) => (
+         <FieldControl key={f.code} field={f} values={values} onChange={onChange} />
+       ))}
+     </div>

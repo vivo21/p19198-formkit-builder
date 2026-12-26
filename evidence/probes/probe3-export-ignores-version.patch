@@ -1,0 +1,25 @@
+diff --git a/server/src/routes/forms.ts b/server/src/routes/forms.ts
+index c4821b8..d893b9b 100644
+--- a/server/src/routes/forms.ts
++++ b/server/src/routes/forms.ts
+@@ -102,16 +102,10 @@ formsRouter.get("/api/forms/:id/export", async (req, res) => {
+   const formId = Number(req.params.id);
+   const f = await pool.query("SELECT id FROM forms WHERE id = $1", [formId]);
+   if (f.rowCount === 0) return res.status(404).json({ error: "表单不存在" });
+-  let version: number;
+-  if (req.query.version !== undefined) {
+-    version = Number(req.query.version);
+-    const hit = await pool.query("SELECT 1 FROM form_versions WHERE form_id = $1 AND seq = $2", [formId, version]);
+-    if (hit.rowCount === 0) return res.status(404).json({ error: "版本不存在" });
+-  } else {
+-    const latest = await pool.query("SELECT COALESCE(MAX(seq), 0) AS seq FROM form_versions WHERE form_id = $1", [formId]);
+-    if (latest.rows[0].seq === 0) return res.status(409).json({ error: "尚无已发布版本" });
+-    version = latest.rows[0].seq;
+-  }
++  // 探针：忽略 version 参数，永远按最新发布版导出
++  const latest = await pool.query("SELECT COALESCE(MAX(seq), 0) AS seq FROM form_versions WHERE form_id = $1", [formId]);
++  if (latest.rows[0].seq === 0) return res.status(409).json({ error: "尚无已发布版本" });
++  const version = latest.rows[0].seq as number;
+   const snap = await pool.query("SELECT schema FROM form_versions WHERE form_id = $1 AND seq = $2", [formId, version]);
+   const codes = ((snap.rows[0].schema as FormSchema).fields ?? []).map((x) => x.code);
+   const subs = await pool.query(

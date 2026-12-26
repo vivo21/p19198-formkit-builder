@@ -1,0 +1,38 @@
+{
+  "note": "四个定向变异探针：在 solution-ref 上做单点破坏（apply 方法：在仓库根 git apply evidence/probes/<name>.patch，然后 npm run build），判分命令 npx vitest run --config verifier/vitest.config.ts --reporter=verbose。每个探针只破坏一条契约，判分器都只点名对应能力，证明 30 例的分辨力不是碰巧全绿。",
+  "verifier_frozen_at": "d76b281 (verifier: per-file DB reset so counts do not depend on file order)",
+  "probes": [
+    {
+      "name": "probe1-publish-no-validation",
+      "patch": "probe1-publish-no-validation.patch",
+      "mutation": "publish 仍调用 validateSchemaForPublish，但不再据结果 422，非法 schema 也能成为快照",
+      "result": "2 failed | 28 passed",
+      "red_cases": ["v5", "w5"],
+      "meaning": "发布前 schema 合法性检查被 v5（未知类型）与 w5（规则引用幽灵字段）各自盯住"
+    },
+    {
+      "name": "probe2-no-strip-hidden",
+      "patch": "probe2-no-strip-hidden.patch",
+      "mutation": "提交落库不再 stripHidden，隐藏字段值原样入库（校验仍按可见性）",
+      "result": "3 failed | 27 passed",
+      "red_cases": ["w1", "w3", "w4"],
+      "meaning": "隐藏字段不留痕由三条例题分别验证：eq 剥离、in 规则带必填的剥离、联动必填 minLength"
+    },
+    {
+      "name": "probe3-export-ignores-version",
+      "patch": "probe3-export-ignores-version.patch",
+      "mutation": "export 忽略 version 参数，一律取最新发布版",
+      "result": "1 failed | 29 passed",
+      "red_cases": ["e3"],
+      "meaning": "未知版本必须 404 被 e3 盯住；e1/e2 在探针时点恰为最新版所以仍绿（快照列序逐字节核对见 evade-2）"
+    },
+    {
+      "name": "probe4-validate-against-draft",
+      "patch": "probe4-validate-against-draft.patch",
+      "mutation": "提交校验与剥离改用 forms.schema（当前草稿），版本绑定仅存 id",
+      "result": "3 failed | 27 passed",
+      "red_cases": ["v4", "r3", "r4"],
+      "meaning": "快照不可变性：按旧版本提交时草稿新增字段仍是未知字段（v4）；新提交按发布快照而非草稿校验（r3/r4）"
+    }
+  ]
+}

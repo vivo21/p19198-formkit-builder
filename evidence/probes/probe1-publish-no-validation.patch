@@ -1,0 +1,13 @@
+diff --git a/server/src/routes/forms.ts b/server/src/routes/forms.ts
+index c4821b8..9d2a5ea 100644
+--- a/server/src/routes/forms.ts
++++ b/server/src/routes/forms.ts
+@@ -61,7 +61,7 @@ formsRouter.post("/api/forms/:id/publish", async (req, res) => {
+   if (f.rowCount === 0) return res.status(404).json({ error: "表单不存在" });
+   const schema = f.rows[0].schema as FormSchema;
+   const check = validateSchemaForPublish(schema);
+-  if (!check.ok) return res.status(422).json({ errors: check.errors });
++  void check; // 探针：不再据此拒绝发布
+   const seqR = await pool.query("SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM form_versions WHERE form_id = $1", [f.rows[0].id]);
+   const seq = seqR.rows[0].seq as number;
+   await pool.query(

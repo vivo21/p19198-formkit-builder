@@ -1,0 +1,19 @@
+diff --git a/server/src/routes/submissions.ts b/server/src/routes/submissions.ts
+index 8fe7cac..4b522ce 100644
+--- a/server/src/routes/submissions.ts
++++ b/server/src/routes/submissions.ts
+@@ -30,9 +30,12 @@ submissionsRouter.post("/api/forms/:id/submissions", async (req, res) => {
+   }
+ 
+   const values = (req.body?.values ?? {}) as Values;
+-  const result = validate(version.schema, values);
++  // 探针：校验/剥离用当前草稿 schema，而不是提交所绑定版本的快照
++  const live = await pool.query("SELECT schema FROM forms WHERE id = $1", [formId]);
++  const liveSchema = live.rows[0].schema as FormSchema;
++  const result = validate(liveSchema, values);
+   if (!result.ok) return res.status(422).json({ errors: result.errors });
+-  const clean = stripHidden(version.schema, values);
++  const clean = stripHidden(liveSchema, values);
+ 
+   const ins = await pool.query(
+     "INSERT INTO submissions (form_id, version_id, values) VALUES ($1, $2, $3) RETURNING id",
