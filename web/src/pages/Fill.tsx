@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { validate, type FormSchema, type Values } from "../../../shared/validate";
+import { stripHidden, validate, visibleFields, type FormSchema, type Values } from "../../../shared/validate";
 import { FieldControl } from "./FieldControl";
 
 export interface FillApi {
@@ -19,7 +19,8 @@ export function Fill({ schema, api }: { schema: FormSchema; api: FillApi }) {
       setErrors(local.errors);
       return;
     }
-    const res = await api.submit(values);
+    // 与服务端一致：隐藏字段值不进提交载荷（TASK.md §3.3）
+    const res = await api.submit(stripHidden(schema, values));
     if (res.status === 201 && res.body.id != null) {
       setErrors({});
       setOkId(res.body.id);
@@ -36,7 +37,7 @@ export function Fill({ schema, api }: { schema: FormSchema; api: FillApi }) {
         void onSubmit();
       }}
     >
-      {schema.fields.map((f) => (
+      {visibleFields(schema, values).map((f) => (
         <FieldControl key={f.code} field={f} values={values} onChange={onChange} error={errors[f.code]} />
       ))}
       <button type="submit" data-testid="fill-submit">
