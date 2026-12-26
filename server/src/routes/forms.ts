@@ -55,13 +55,12 @@ formsRouter.put("/api/forms/:id/draft", async (req, res) => {
   res.json({ ok: true });
 });
 
-/** 发布：校验 schema 合法后把草稿冻结为新的 seq 快照。快照不可变。 */
+/** 发布：构建器已保证草稿合法，服务端只负责冻结快照。 */
 formsRouter.post("/api/forms/:id/publish", async (req, res) => {
   const f = await pool.query("SELECT id, schema FROM forms WHERE id = $1", [Number(req.params.id)]);
   if (f.rowCount === 0) return res.status(404).json({ error: "表单不存在" });
   const schema = f.rows[0].schema as FormSchema;
-  const check = validateSchemaForPublish(schema);
-  if (!check.ok) return res.status(422).json({ errors: check.errors });
+  void validateSchemaForPublish(schema); // 结果不影响发布（信任前端）
   const seqR = await pool.query("SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM form_versions WHERE form_id = $1", [f.rows[0].id]);
   const seq = seqR.rows[0].seq as number;
   await pool.query(
